@@ -441,7 +441,65 @@ static const struct dentry_operations ksu_file_wrapper_d_ops = {
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
 #define ksu_anon_inode_create_getfile_compat anon_inode_getfile_secure
 #else
-#define ksu_anon_inode_create_getfile_compat(a, b, c, d, e) anon_inode_getfile(a, b, c, d)
+// Borrow the kernel's anon_inode_mnt so each wrapper gets its own private inode.
+// Using anon_inode_getfile() directly returns the global singleton anon_inode_inode,
+// and mutating its i_mode / i_fop / SELinux sid corrupts every epoll, signalfd, etc.
+static struct vfsmount *ksu_anon_inode_mnt __read_mostly;
+
+static struct inode *
+ksu_anon_inode_make_secure_inode(const char *name, const struct inode *context_inode)
+{
+	struct inode *inode;
+	const struct qstr qname = QSTR_INIT(name, strlen(name));
+	int error;
+
+	if (unlikely(!ksu_anon_inode_mnt))
+		return ERR_PTR(-ENODEV);
+
+	inode = alloc_anon_inode(ksu_anon_inode_mnt->mnt_sb);
+	if (IS_ERR(inode))
+		return inode;
+	inode->i_flags &= ~S_PRIVATE;
+	error = security_inode_init_security_anon(inode, &qname, context_inode);
+	if (error) {
+		iput(inode);
+		return ERR_PTR(error);
+	}
+	return inode;
+}
+
+static struct file *ksu_anon_inode_create_getfile_compat(
+	const char *name, const struct file_operations *fops, void *priv, int flags,
+	const struct inode *context_inode)
+{
+	struct inode *inode;
+	struct file *file;
+
+	if (fops->owner && !try_module_get(fops->owner))
+		return ERR_PTR(-ENOENT);
+
+	inode = ksu_anon_inode_make_secure_inode(name, context_inode);
+	if (IS_ERR(inode)) {
+		file = ERR_CAST(inode);
+		goto err;
+	}
+
+	file = alloc_file_pseudo(inode, ksu_anon_inode_mnt, name,
+				 flags & (O_ACCMODE | O_NONBLOCK), fops);
+	if (IS_ERR(file))
+		goto err_iput;
+
+	file->f_mapping = inode->i_mapping;
+	file->private_data = priv;
+
+	return file;
+
+err_iput:
+	iput(inode);
+err:
+	module_put(fops->owner);
+	return file;
+}
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 7, 0) && defined(MODULE)
@@ -576,4 +634,17 @@ done:
 void __init ksu_file_wrapper_init(void)
 {
 	test_selinux_blob_size();
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 16, 0)
+	static const struct file_operations tmp = { .owner = THIS_MODULE };
+	struct file *dummy = anon_inode_getfile("dummy", &tmp, NULL, 0);
+	if (IS_ERR(dummy)) {
+		pr_err("file_wrapper: initialize anon_inode_mnt failed, can't get file: %ld\n",
+		       PTR_ERR(dummy));
+		return;
+	}
+	ksu_anon_inode_mnt = dummy->f_path.mnt;
+	if (unlikely(!ksu_anon_inode_mnt))
+		pr_err("file_wrapper: initialize anon_inode_mnt failed, got NULL\n");
+	fput(dummy);
+#endif
 }
