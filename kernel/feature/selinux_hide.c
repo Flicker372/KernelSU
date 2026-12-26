@@ -69,7 +69,8 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 	if (!ksu_find_hidden_context_type_off(str, check_len, &type_off))
 		return 0;
 
-	pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", (int)check_len, str);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", (int)check_len, str);
 	ksu_mutate_char_at(str, type_off);
 	return 0;
 }
@@ -119,7 +120,8 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, void *valu
 	}
 #endif
 	// destroy
-	pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", (int)size, str);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", (int)size, str);
 	ksu_mutate_char_at(str, type_off);
 	return 0;
 }
@@ -164,7 +166,8 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 		? ksu_find_hidden_context_type_off(kbuf, len, &type_off)
 		: ksu_find_hidden_access_type_off(kbuf, len, &type_off);
 	if (hidden) {
-		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
+		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+			pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
 		if (kbuf != kbuf_stack)
 			kfree(kbuf);
 		char *data = simple_transaction_get(file, buf, size);

@@ -98,13 +98,15 @@ static char *sh_simple_transaction_get(struct file *file, const char __user *buf
 
 	size_t type_off = 0;
 	if (ino == SEL_CONTEXT && ksu_find_hidden_context_type_off(data, size, &type_off)) {
-		pr_info_ratelimited("selinux_hide: simple_transaction_get: context: destroy: %s \n", data);
+		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+			pr_info_ratelimited("selinux_hide: simple_transaction_get: context: destroy: %s \n", data);
 		ksu_mutate_char_at(data, type_off);
 		return data;
 	}
 
 	if (ino == SEL_ACCESS && ksu_find_hidden_access_type_off(data, size, &type_off)) {
-		pr_info_ratelimited("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
+		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+			pr_info_ratelimited("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
 		ksu_mutate_char_at(data, type_off);
 		return data;
 	}
@@ -267,7 +269,8 @@ static __always_inline int sh_prepare_masked_context(const char *scontext, u32 s
 	if (!ksu_find_hidden_context_type_off(scontext, scontext_len, &type_off))
 		return 0;
 
-	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", (int)scontext_len, scontext);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", (int)scontext_len, scontext);
 	if (scontext_len >= masked_sz || type_off >= scontext_len)
 		return -EINVAL;
 
