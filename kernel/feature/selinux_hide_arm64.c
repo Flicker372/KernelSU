@@ -94,28 +94,19 @@ static char *sh_simple_transaction_get(struct file *file, const char __user *buf
 
 	char *data = simple_transaction_get(file, buf, size);
 	if (IS_ERR(data))
-		return PTR_ERR(data);
+		return data;
 
-	if (ino == SEL_CONTEXT && ksu_should_destroy_context(data, size, true)) {
+	size_t type_off = 0;
+	if (ino == SEL_CONTEXT && ksu_find_hidden_context_type_off(data, size, &type_off)) {
 		pr_info_ratelimited("selinux_hide: simple_transaction_get: context: destroy: %s \n", data);
-		do_useless_alloc(size);
-		do_useless_alloc(size);
-		do_useless_alloc(size);
-		return ERR_PTR(-EINVAL);
-
-//		replace_after_second_colon(data, size);
-//		do_useless_alloc(size);
+		ksu_mutate_char_at(data, type_off);
+		return data;
 	}
 
-	if (ino == SEL_ACCESS && ksu_should_destroy_context(data, size, false)) {
-		pr_info("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
-		do_useless_alloc(size);
-		do_useless_alloc(size);
-		do_useless_alloc(size);
-		return ERR_PTR(-EINVAL);
-
-//		replace_after_second_colon(data, size);
-//		do_useless_alloc(size);
+	if (ino == SEL_ACCESS && ksu_find_hidden_access_type_off(data, size, &type_off)) {
+		pr_info_ratelimited("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
+		ksu_mutate_char_at(data, type_off);
+		return data;
 	}
 	return data;
 
@@ -260,7 +251,8 @@ hook_classic:
 }
 
 static void *security_context_to_sid_core_fn __read_mostly = nullptr;
-static __always_inline int should_ret_einval(const char *scontext, u32 scontext_len)
+static __always_inline int sh_prepare_masked_context(const char *scontext, u32 scontext_len,
+						     char *masked, size_t masked_sz)
 {
 	if (unlikely(!ksu_selinux_hide_enabled))
 		return 0;
@@ -271,36 +263,43 @@ static __always_inline int should_ret_einval(const char *scontext, u32 scontext_
 	if (current_uid().val < 10000)
 		return 0;
 
-	if (!ksu_should_destroy_context(scontext, scontext_len, true))
+	size_t type_off = 0;
+	if (!ksu_find_hidden_context_type_off(scontext, scontext_len, &type_off))
 		return 0;
 
-	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, scontext);
-//	replace_after_second_colon(data, size);
-	do_useless_alloc(scontext_len);
-	do_useless_alloc(scontext_len);
-	do_useless_alloc(scontext_len);
-	return -EINVAL;
+	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", (int)scontext_len, scontext);
+	if (scontext_len >= masked_sz || type_off >= scontext_len)
+		return -EINVAL;
+
+	memcpy(masked, scontext, scontext_len);
+	masked[scontext_len] = '\0';
+	ksu_mutate_char_at(masked, type_off);
+	return 1;
 }
 
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
 static __nocfi int sh_security_context_to_sid_core(struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
+	char masked[256];
+	int fret = sh_prepare_masked_context(scontext, scontext_len, masked, sizeof(masked));
+	if (unlikely(fret < 0))
 		return fret;
 
-	int ret = ((typeof (sh_security_context_to_sid_core) *)security_context_to_sid_core_fn)(state, scontext, scontext_len, sid, def_sid, gfp_flags, force);
+	const char *ctx = (fret > 0) ? masked : scontext;
+	int ret = ((typeof (sh_security_context_to_sid_core) *)security_context_to_sid_core_fn)(state, ctx, scontext_len, sid, def_sid, gfp_flags, force);
 	return ret;
 }
 #else
 static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
+	char masked[256];
+	int fret = sh_prepare_masked_context(scontext, scontext_len, masked, sizeof(masked));
+	if (unlikely(fret < 0))
 		return fret;
 
-	int ret = ((typeof (sh_security_context_to_sid_core) *)security_context_to_sid_core_fn)(scontext, scontext_len, sid, def_sid, gfp_flags, force);
+	const char *ctx = (fret > 0) ? masked : scontext;
+	int ret = ((typeof (sh_security_context_to_sid_core) *)security_context_to_sid_core_fn)(ctx, scontext_len, sid, def_sid, gfp_flags, force);
 	return ret;
 }
 #endif
@@ -308,36 +307,42 @@ static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 sco
 #define SECURITY_CONTEXT_TO_SID_sstate	struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded static int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_sstate)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
+	char masked[256];
+	int fret = sh_prepare_masked_context(scontext, scontext_len, masked, sizeof(masked));
+	if (unlikely(fret < 0))
 		return fret;
 
+	const char *ctx = (fret > 0) ? masked : scontext;
 	assume(!!&security_context_to_sid);
-	int ret = ((typeof(sh_security_context_to_sstate) *)(void *)security_context_to_sid)(state, scontext, scontext_len, sid, gfp);
+	int ret = ((typeof(sh_security_context_to_sstate) *)(void *)security_context_to_sid)(state, ctx, scontext_len, sid, gfp);
 	return ret;
 }
 
 #define SECURITY_CONTEXT_TO_SID_gfp	const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded static int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_gfp)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
+	char masked[256];
+	int fret = sh_prepare_masked_context(scontext, scontext_len, masked, sizeof(masked));
+	if (unlikely(fret < 0))
 		return fret;
 
+	const char *ctx = (fret > 0) ? masked : scontext;
 	assume(!!&security_context_to_sid);
-	int ret = ((typeof(sh_security_context_to_sid_gfp) *)(void *)security_context_to_sid)(scontext, scontext_len, sid, gfp);
+	int ret = ((typeof(sh_security_context_to_sid_gfp) *)(void *)security_context_to_sid)(ctx, scontext_len, sid, gfp);
 	return ret;
 }
 
 #define SECURITY_CONTEXT_TO_SID_legacy	const char *scontext, u32 scontext_len, u32 *sid
 __overloaded static int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SID_legacy)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
+	char masked[256];
+	int fret = sh_prepare_masked_context(scontext, scontext_len, masked, sizeof(masked));
+	if (unlikely(fret < 0))
 		return fret;
 
+	const char *ctx = (fret > 0) ? masked : scontext;
 	assume(!!&security_context_to_sid);
-	int ret = ((typeof(sh_security_context_to_sid_legacy) *)(void *)security_context_to_sid)(scontext, scontext_len, sid);
+	int ret = ((typeof(sh_security_context_to_sid_legacy) *)(void *)security_context_to_sid)(ctx, scontext_len, sid);
 	return ret;
 }
 
