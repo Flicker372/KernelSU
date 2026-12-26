@@ -75,6 +75,16 @@ config KSU_HOSTSREDIRECT
 	  hook is automatically skipped. See like ZN-hostsredirect / APatch hosts file redirect.
 	  If unsure, say n.
 
+config KSU_GETPRIORITY
+	bool "Hide cross-app UIDs in sys_getpriority"
+	depends on KSU
+	depends on (ARM || ARM64)
+	default y
+	help
+	  Returns -ESRCH when an unprivileged app queries getpriority(PRIO_USER, uid)
+	  for another application UID (10000-19999), preventing cross-app process
+	  enumeration via getpriority.
+
 config KSU_ENABLE_FULL_UID_CHECKS
 	bool "perform full uid checks (reduced performance)"
 	depends on KSU

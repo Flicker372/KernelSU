@@ -106,6 +106,10 @@
 #include "downstream/ksu_hostsredirect.h"
 #endif
 
+#ifdef CONFIG_KSU_GETPRIORITY
+#include "downstream/ksu_getpriority.h"
+#endif
+
 // unity build
 #include "policy/allowlist.c"
 #include "policy/app_profile.c"
@@ -288,6 +292,10 @@ static int __init kernelsu_init(void)
 
 #ifdef KSU_CAN_USE_MODULE_BLACKLIST
 	ksu_module_blacklist_init(); // Block modules early, before vendor modules are loaded in second stage.
+#endif
+
+#ifdef CONFIG_KSU_GETPRIORITY
+	ksu_getpriority_init();
 #endif
 
 	ksu_lsm_hook_init();
