@@ -258,18 +258,19 @@ static __always_inline bool ksu_type_is_hidden(const char *type, size_t type_len
 	if (unlikely(!type_buf))
 		return false;
 
+	bool matched = false;
 	size_t offset = 0;
 	while (type_buf->len > offset) {
 		const char *entry = type_buf->data + offset;
 		size_t entry_len = strlen(entry);
 
 		if (entry_len == type_len + 2 && !memcmp(entry + 1, type, type_len))
-			return true;
+			matched = true;
 
 		offset = offset + entry_len + 1;
 	}
 
-	return false;
+	return matched;
 }
 
 static __always_inline bool ksu_rule_is_hidden(const char *stype, size_t stype_len,
@@ -391,7 +392,7 @@ static __always_inline bool ksu_should_destroy_context(const char *str, size_t l
 
 static __always_inline void ksu_mutate_char_at(char *buf, size_t off)
 {
-	buf[off] = (buf[off] == '~') ? '!' : '~';
+	buf[off] = (buf[off] == '!') ? '#' : '!';
 }
 
 static __always_inline void replace_after_second_colon(char *str, size_t bound)
